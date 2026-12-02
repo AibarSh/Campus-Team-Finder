@@ -38,12 +38,19 @@ async function respondToApplication(req, res, next) {
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      // One decision at a time per role, so two requests from the same student can't both claim a spot.
+      await tx.$queryRaw`SELECT "id" FROM "TeamOpenRole" WHERE "id" = ${application.teamOpenRoleId} FOR UPDATE`;
       const current = await tx.application.findUnique({ where: { id: application.id } });
       if (!current || !['SENT', 'VIEWED'].includes(current.status)) {
         throw new AppError(409, 'This application has already been decided');
       }
 
-      if (status === 'ACCEPTED') {
+      // An application and an invitation can both exist for one student; only the first accepted takes a spot.
+      const alreadyMember = status === 'ACCEPTED' && await tx.application.findFirst({
+        where: { teamOpenRoleId: current.teamOpenRoleId, userId: current.userId, status: 'ACCEPTED' },
+        select: { id: true },
+      });
+      if (status === 'ACCEPTED' && !alreadyMember) {
         const claim = await tx.teamOpenRole.updateMany({
           where: { id: application.teamOpenRoleId, slotsFilled: { lt: tx.teamOpenRole.fields.slotsTotal } },
           data: { slotsFilled: { increment: 1 } },
