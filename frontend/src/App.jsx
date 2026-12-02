@@ -12,6 +12,8 @@ import ManageTeamPage from './pages/ManageTeamPage';
 import { CreateTeamRoute } from './pages/CreateTeamWizard';
 import OnboardingWizard from './pages/Onboarding/OnboardingWizard';
 import ProfilePage from './pages/ProfilePage';
+import ProfileEditPage from './pages/ProfileEditPage';
+import { ForgotPasswordPage, ResetPasswordPage } from './pages/PasswordRecoveryPages';
 import Layout from './components/Layout';
 
 // ---------------------------------------------------------------------------
@@ -69,6 +71,8 @@ export default function App() {
   const routes = (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route
         path="/onboarding"
         element={
@@ -85,14 +89,7 @@ export default function App() {
       <Route path="/my-teams" element={withLayout(<MyTeamsPage />)} />
       <Route path="/teams/:id/manage" element={withLayout(<ManageTeamPage />)} />
       <Route path="/profile" element={withLayout(<ProfilePage />)} />
-      <Route
-        path="/profile/edit"
-        element={
-          <ProtectedRoute>
-            <OnboardingWizard mode="edit" />
-          </ProtectedRoute>
-        }
-      />
+      <Route path="/profile/edit" element={withLayout(<ProfileEditPage />)} />
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
   );
