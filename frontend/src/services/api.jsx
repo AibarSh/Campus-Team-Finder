@@ -51,6 +51,15 @@ export const authApi = {
     }),
 
   getCurrentUser: () => apiFetch('/api/auth/me'),
+
+  forgotPassword: (email) =>
+    apiFetch('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
+
+  checkResetLink: (token) =>
+    apiFetch('/api/auth/reset-password/check', { method: 'POST', body: JSON.stringify({ token }) }),
+
+  resetPassword: (token, password) =>
+    apiFetch('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, password }) }),
 };
 
 // Flow 2 — Profile Setup API

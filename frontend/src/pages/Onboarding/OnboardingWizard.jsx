@@ -1,5 +1,5 @@
 import { useState, useContext, useEffect, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import Step1_PersonalInfo from './Step1_PersonalInfo';
 import Step2_AcademicInfo from './Step2_AcademicInfo';
 import Step3_Skills from './Step3_Skills';
@@ -7,9 +7,7 @@ import Step4_Interests from './Step4_Interests';
 import Step5_Availability from './Step5_Availability';
 import { profileApi } from '../../services/api';
 import { UserContext } from '../../context/UserContext';
-import { profileToFormData } from '../../lib/profileForm';
-import { saveProfilePhoto } from '../../lib/profilePhoto';
-import { Spinner } from '../../components/Feedback';
+import { saveSection, validateSection } from '../../lib/profileForm';
 
 const heading = { fontFamily: 'Outfit, sans-serif' };
 
@@ -23,33 +21,14 @@ const STEPS = [
 
 export const MIN_SKILLS = 2;
 
-// Required fields per step. Returns { fieldName: message }; empty object means the step is valid.
-function validateStep(step, d, minSkills) {
-  const e = {};
-  if (step === 0) {
-    if (!d.firstName?.trim()) e.firstName = 'First name is required';
-    if (!d.lastName?.trim()) e.lastName = 'Last name is required';
-  } else if (step === 1) {
-    if (!d.faculty) e.faculty = 'Select your faculty';
-    if (!d.studyYear) e.studyYear = 'Select your study year';
-  } else if (step === 2) {
-    if (d.skills.length < minSkills) e.skills = `Add at least ${minSkills} skills`;
-  } else if (step === 4) {
-    if (!d.availability) e.availability = 'Select your weekly availability';
-  }
-  return e;
-}
-
 function ErrorAlert({ children }) {
   return (
     <div className="p-4 rounded-xl bg-red-50 border border-red-100 text-red-600 text-xs font-medium">{children}</div>
   );
 }
 
-export default function OnboardingWizard({ mode = 'create' }) {
-  const isEdit = mode === 'edit';
-  const minSkills = isEdit ? 0 : MIN_SKILLS;
-  const [loadingProfile, setLoadingProfile] = useState(isEdit);
+export default function OnboardingWizard() {
+  const minSkills = MIN_SKILLS;
   const [step, setStep] = useState(0);
   const [formData, setFormData] = useState({
     firstName: '',
@@ -71,25 +50,11 @@ export default function OnboardingWizard({ mode = 'create' }) {
   const [attempted, setAttempted] = useState(false); // person pressed Continue on this step
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [loadFailed, setLoadFailed] = useState(false);
   const [done, setDone] = useState(false);
   const redirectTimer = useRef(null);
 
   const { refreshUser } = useContext(UserContext);
   const navigate = useNavigate();
-
-  // Step components read their initial state once on mount, so render them only after this loads
-  useEffect(() => {
-    if (!isEdit) return;
-    profileApi
-      .getProfile()
-      .then((profile) => setFormData((prev) => ({ ...prev, ...profileToFormData(profile) })))
-      .catch((err) => {
-        setError(err.message);
-        setLoadFailed(true);
-      })
-      .finally(() => setLoadingProfile(false));
-  }, [isEdit]);
 
   useEffect(() => () => clearTimeout(redirectTimer.current), []);
 
@@ -97,11 +62,11 @@ export default function OnboardingWizard({ mode = 'create' }) {
   const updateFormData = (patch) => setFormData((prev) => ({ ...prev, ...patch }));
 
   // Errors are only shown after the first Continue press, then update live as the person fixes them
-  const errors = attempted ? validateStep(step, formData, minSkills) : {};
+  const errors = attempted ? validateSection(step, formData, minSkills) : {};
 
   const handleNext = () => {
     setError('');
-    if (Object.keys(validateStep(step, formData, minSkills)).length > 0) {
+    if (Object.keys(validateSection(step, formData, minSkills)).length > 0) {
       setAttempted(true);
       return;
     }
@@ -113,8 +78,7 @@ export default function OnboardingWizard({ mode = 'create' }) {
     setError('');
     setAttempted(false);
     if (step === 0) {
-      // First step: leave the wizard (back to login for new users, back to the profile when editing)
-      navigate(isEdit ? '/profile' : '/login');
+      navigate('/login');
       return;
     }
     setStep((s) => s - 1);
@@ -123,8 +87,8 @@ export default function OnboardingWizard({ mode = 'create' }) {
   const handleComplete = async () => {
     setError('');
 
-    // Make sure every step is valid (the person could have skipped around while editing)
-    const invalid = STEPS.findIndex((_, i) => Object.keys(validateStep(i, formData, minSkills)).length > 0);
+    // Make sure every step is valid
+    const invalid = STEPS.findIndex((_, i) => Object.keys(validateSection(i, formData, minSkills)).length > 0);
     if (invalid !== -1) {
       setStep(invalid);
       setAttempted(true);
@@ -133,37 +97,10 @@ export default function OnboardingWizard({ mode = 'create' }) {
 
     setSubmitting(true);
     try {
-      await profileApi.updateProfile({
-        firstName: formData.firstName.trim(),
-        lastName: formData.lastName.trim(),
-        bio: formData.bio || null,
-        faculty: formData.faculty,
-        studyYear: formData.studyYear,
-        availability: formData.availability,
-        githubUrl: formData.links?.github || null,
-        linkedinUrl: formData.links?.linkedin || null,
-        telegramHandle: formData.links?.telegram || null,
-      });
-
-      // Photo: no-op until the backend endpoint exists (see lib/profilePhoto.js)
-      await saveProfilePhoto({ file: formData.photoFile, removed: formData.photoRemoved });
-
-      await profileApi.updateSkills(
-        formData.skills.filter((s) => s.id !== null).map((s) => ({ skillId: s.id, proficiency: s.level })),
-        formData.skills.filter((s) => s.id === null).map((s) => ({ name: s.name, proficiency: s.level })),
-      );
-
-      await profileApi.updateInterests(formData.interests, formData.customInterests);
-      await profileApi.updatePreferredRoles(formData.roles, formData.customRoles);
-
-      if (!isEdit) await profileApi.completeProfile();
+      for (let i = 0; i < STEPS.length; i += 1) await saveSection(i, formData);
+      await profileApi.completeProfile();
       await refreshUser();
-
-      if (isEdit) {
-        navigate('/profile');
-        return;
-      }
-      // First-time setup: show the success screen, then go to the dashboard
+      // Show the success screen, then go to the dashboard
       setDone(true);
       redirectTimer.current = setTimeout(() => navigate('/dashboard'), 1600);
     } catch (err) {
@@ -225,7 +162,6 @@ export default function OnboardingWizard({ mode = 'create' }) {
   }
 
   const isLast = step === STEPS.length - 1;
-  const blocked = loadingProfile || loadFailed;
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -238,14 +174,8 @@ export default function OnboardingWizard({ mode = 'create' }) {
                 <span className="text-white font-bold text-sm" style={heading}>K</span>
               </div>
               <span className="text-slate-800 font-semibold text-sm" style={heading}>KBTU Connect</span>
-              {isEdit && <span className="text-xs text-slate-400">· Edit profile</span>}
             </div>
             <div className="flex items-center gap-4">
-              {isEdit && (
-                <Link to="/profile" className="text-xs font-semibold text-slate-500 hover:text-slate-700">
-                  Cancel
-                </Link>
-              )}
               <span className="text-xs text-slate-400 font-medium">
                 Step {step + 1} of {STEPS.length}
               </span>
@@ -284,27 +214,13 @@ export default function OnboardingWizard({ mode = 'create' }) {
 
         {/* Card */}
         <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-8 space-y-6">
-          {error && !loadFailed && <ErrorAlert>{error}</ErrorAlert>}
-
-          {loadFailed ? (
-            <div className="space-y-4">
-              <ErrorAlert>{error}</ErrorAlert>
-              <Link to="/profile" className="text-xs font-semibold text-slate-500 hover:text-slate-700">
-                Cancel
-              </Link>
-            </div>
-          ) : loadingProfile ? (
-            <Spinner />
-          ) : (
-            <>
-              {step !== 3 && (
-                <p className="text-xs text-slate-400">
-                  Fields marked <span className="text-red-500">*</span> are required.
-                </p>
-              )}
-              {renderStepContent()}
-            </>
+          {error && <ErrorAlert>{error}</ErrorAlert>}
+          {step !== 3 && (
+            <p className="text-xs text-slate-400">
+              Fields marked <span className="text-red-500">*</span> are required.
+            </p>
           )}
+          {renderStepContent()}
         </div>
 
         {/* Nav buttons */}
@@ -339,7 +255,6 @@ export default function OnboardingWizard({ mode = 'create' }) {
             <button
               type="button"
               onClick={handleNext}
-              disabled={blocked}
               className="px-6 py-2.5 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition-colors shadow-sm shadow-blue-200 flex items-center gap-2 disabled:opacity-50"
             >
               Continue
@@ -351,7 +266,7 @@ export default function OnboardingWizard({ mode = 'create' }) {
             <button
               type="button"
               onClick={handleComplete}
-              disabled={submitting || blocked}
+              disabled={submitting}
               className="px-7 py-2.5 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition-colors shadow-sm shadow-blue-200 flex items-center gap-2 disabled:opacity-50"
             >
               {submitting ? (
@@ -361,7 +276,7 @@ export default function OnboardingWizard({ mode = 'create' }) {
                 </>
               ) : (
                 <>
-                  {isEdit ? 'Save changes' : 'Complete Setup'}
+                  Complete Setup
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                   </svg>
