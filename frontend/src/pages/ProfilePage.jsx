@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { profileApi } from '../services/api';
+import { UserContext } from '../context/UserContext';
 import { displayName, initials } from '../lib/names';
-import { getProfileSkills } from '../lib/profileForm';
+import { getProfileSkills, profileToFormData, saveSection } from '../lib/profileForm';
+import Step3_Skills from './Onboarding/Step3_Skills';
+import Step4_Interests from './Onboarding/Step4_Interests';
 import { AVAILABILITY_OPTIONS } from '../lib/profileOptions';
 import { ErrorBox, Spinner } from '../components/Feedback';
 
@@ -52,15 +55,61 @@ function Chips({ items, className }) {
 export default function ProfilePage() {
   const [profile, setProfile] = useState(null);
   const [error, setError] = useState('');
+  // ponytail: draft is non-null while editing in place; only skills/interests/roles live here, rest stays on /profile/edit
+  const [draft, setDraft] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const { refreshUser } = useContext(UserContext);
 
   useEffect(() => {
     profileApi.getProfile().then(setProfile).catch((err) => setError(err.message));
   }, []);
 
+  const patchDraft = (patch) => setDraft((prev) => ({ ...prev, ...patch }));
+
+  const save = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      await saveSection(2, draft);
+      await saveSection(3, draft);
+      setProfile(await profileApi.getProfile());
+      await refreshUser?.();
+      setDraft(null);
+    } catch (err) {
+      setError(err.message || 'Failed to save changes. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   if (!profile) {
     return <main className="p-8 bg-slate-50 min-h-screen">{error ? <ErrorBox message={error} /> : <Spinner />}</main>;
   }
 
+  const editing = draft !== null;
+  const actions = editing && (
+    <div className="flex flex-wrap items-center justify-end gap-3">
+      <Link to="/profile/edit" className="mr-auto text-sm font-medium text-blue-600 hover:underline">
+        Edit personal info, availability &amp; links
+      </Link>
+      <button
+        type="button"
+        onClick={() => setDraft(null)}
+        disabled={saving}
+        className="px-5 py-2.5 border border-slate-200 text-slate-600 text-sm font-medium rounded-xl hover:bg-slate-50 transition-colors"
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        onClick={save}
+        disabled={saving}
+        className="px-5 py-2.5 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition-colors disabled:opacity-50"
+      >
+        {saving ? 'Saving...' : 'Save changes'}
+      </button>
+    </div>
+  );
   const availability = AVAILABILITY_OPTIONS.find((o) => o.id === profile.availability)?.title;
   const skills = getProfileSkills(profile);
   const links = [
@@ -91,20 +140,28 @@ export default function ProfilePage() {
                 </p>
               </div>
             </div>
-            <Link
-              to="/profile/edit"
-              className="flex-shrink-0 px-4 py-2.5 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition-colors shadow-sm shadow-blue-200"
-            >
-              Edit profile
-            </Link>
+            {!editing && (
+              <button
+                type="button"
+                onClick={() => setDraft(profileToFormData(profile))}
+                className="flex-shrink-0 px-4 py-2.5 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition-colors shadow-sm shadow-blue-200"
+              >
+                Edit profile
+              </button>
+            )}
           </div>
 
           {profile.bio && <p className="text-sm text-slate-600 leading-relaxed">{profile.bio}</p>}
         </div>
 
+        {editing && <ErrorBox message={error} />}
+        {editing && actions}
+
         {/* Skills */}
         <Card title="Skills">
-          {skills.length === 0 ? (
+          {editing ? (
+            <Step3_Skills data={draft.skills} minSkills={0} update={(next) => patchDraft({ skills: next })} />
+          ) : skills.length === 0 ? (
             <NotSet />
           ) : (
             <div className="flex flex-wrap gap-2">
@@ -133,6 +190,12 @@ export default function ProfilePage() {
         </Card>
 
         {/* Interests & roles */}
+        {editing ? (
+          <Card title="Interests & preferred roles">
+            <Step4_Interests data={draft} update={patchDraft} />
+          </Card>
+        ) : (
+          <>
         <Card title="Interests">
           <Chips
             items={[...new Set([
@@ -151,6 +214,9 @@ export default function ProfilePage() {
             className="border-emerald-100 bg-emerald-50 text-emerald-700"
           />
         </Card>
+          </>
+        )}
+        {editing && actions}
 
         {/* Availability */}
         <Card title="Weekly availability">
