@@ -1,6 +1,7 @@
 const { prisma } = require('../lib/prisma');
 const { AppError } = require('../errors');
 const { requireTeamOwner, assertTeamRecruiting, assertRoleRecruiting } = require('./teamsController');
+const { inviteStatusFields, getInviteStatus } = require('../lib/teamParticipation');
 const {
   preferredRoleFields, requiredSkillFields, prefersRole, skillNames, countMatchingSkills,
 } = require('../lib/recruitmentMatching');
@@ -76,7 +77,21 @@ async function searchUsers(req, res, next) {
         .slice(skip, skip + limit)
         .map(({ user: { preferredRoles, customRoles, ...user } }) => user);
     }
-    res.json(paginated ? { users: users.slice(0, PAGE_SIZE), page, hasNext: users.length > PAGE_SIZE } : users);
+    const hasNext = paginated && users.length > PAGE_SIZE;
+    if (paginated) users = users.slice(0, PAGE_SIZE);
+    if (openRole && users.length) {
+      const entries = await prisma.application.findMany({
+        where: { teamId: openRole.teamId, userId: { in: users.map(({ id }) => id) } },
+        select: { userId: true, ...inviteStatusFields },
+      });
+      const byUser = new Map();
+      for (const entry of entries) {
+        if (!byUser.has(entry.userId)) byUser.set(entry.userId, []);
+        byUser.get(entry.userId).push(entry);
+      }
+      users = users.map((user) => ({ ...user, inviteStatus: getInviteStatus(byUser.get(user.id) ?? [], openRole.id) }));
+    }
+    res.json(paginated ? { users, page, hasNext } : users);
   } catch (err) {
     next(err);
   }

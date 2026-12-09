@@ -1,5 +1,4 @@
 import { profileApi } from '../services/api';
-import { saveProfilePhoto } from './profilePhoto';
 
 export function getProfileSkills(profile) {
   return [
@@ -14,6 +13,7 @@ export function profileToFormData(profile) {
     firstName: profile.firstName || '',
     lastName: profile.lastName || '',
     bio: profile.bio || '',
+    avatarUrl: profile.avatarUrl || null,
     faculty: profile.faculty || '',
     studyYear: profile.studyYear || '',
     skills: getProfileSkills(profile),
@@ -31,12 +31,12 @@ export function profileToFormData(profile) {
 }
 
 // Sections are in wizard step order; an index identifies one in both setup and editing.
-export const PROFILE_SECTIONS = [
-  { id: 'personal', label: 'Personal info', fields: ['firstName', 'lastName', 'bio', 'photoPreview', 'photoRemoved'] },
-  { id: 'academic', label: 'Academic info', fields: ['faculty', 'studyYear'] },
-  { id: 'skills', label: 'Skills', fields: ['skills'] },
-  { id: 'interests', label: 'Interests & roles', fields: ['interests', 'roles', 'customInterests', 'customRoles'] },
-  { id: 'availability', label: 'Availability & links', fields: ['availability', 'links'] },
+export const PROFILE_SECTION_FIELDS = [
+  ['firstName', 'lastName', 'bio', 'avatarUrl'],
+  ['faculty', 'studyYear'],
+  ['skills'],
+  ['interests', 'roles', 'customInterests', 'customRoles'],
+  ['availability', 'links'],
 ];
 
 // Required fields per section. Returns { fieldName: message }; empty object means it is valid.
@@ -56,31 +56,38 @@ export function validateSection(index, d, minSkills) {
   return e;
 }
 
-export async function saveSection(index, d) {
+export async function saveSection(index, d, fields = PROFILE_SECTION_FIELDS[index]) {
   if (index === 0) {
-    await profileApi.updateProfile({
+    const personal = {
       firstName: d.firstName.trim(),
       lastName: d.lastName.trim(),
       bio: d.bio || null,
-    });
-    // Photo: no-op until the backend endpoint exists (see lib/profilePhoto.js)
-    await saveProfilePhoto({ file: d.photoFile, removed: d.photoRemoved });
+      avatarUrl: d.avatarUrl,
+    };
+    await profileApi.updateProfile(Object.fromEntries(fields.map((field) => [field, personal[field]])));
   } else if (index === 1) {
-    await profileApi.updateProfile({ faculty: d.faculty, studyYear: d.studyYear });
+    await profileApi.updateProfile(Object.fromEntries(fields.map((field) => [field, d[field]])));
   } else if (index === 2) {
     await profileApi.updateSkills(
       d.skills.filter((s) => s.id !== null).map((s) => ({ skillId: s.id, proficiency: s.level })),
       d.skills.filter((s) => s.id === null).map((s) => ({ name: s.name, proficiency: s.level })),
     );
   } else if (index === 3) {
-    await profileApi.updateInterests(d.interests, d.customInterests);
-    await profileApi.updatePreferredRoles(d.roles, d.customRoles);
+    if (fields.includes('interests') || fields.includes('customInterests')) {
+      await profileApi.updateInterests(d.interests, d.customInterests);
+    }
+    if (fields.includes('roles') || fields.includes('customRoles')) {
+      await profileApi.updatePreferredRoles(d.roles, d.customRoles);
+    }
   } else {
-    await profileApi.updateProfile({
-      availability: d.availability,
+    const links = {
       githubUrl: d.links?.github || null,
       linkedinUrl: d.links?.linkedin || null,
       telegramHandle: d.links?.telegram || null,
+    };
+    await profileApi.updateProfile({
+      ...(fields.includes('availability') && { availability: d.availability }),
+      ...(fields.includes('links') && links),
     });
   }
 }

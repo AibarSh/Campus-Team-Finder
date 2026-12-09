@@ -1,6 +1,7 @@
 const { prisma } = require('../lib/prisma');
 const { AppError } = require('../errors');
 const { FACULTIES } = require('../lib/profileOptions');
+const { inviteStatusFields, getInviteStatus } = require('../lib/teamParticipation');
 const {
   preferredRoleFields, requiredSkillFields, normalizeName, skillNames, scoreRole, compareRoleScores,
 } = require('../lib/recruitmentMatching');
@@ -29,7 +30,9 @@ async function requireTeamOwner(teamId, userId, db = prisma) {
 }
 
 async function lockTeam(tx, teamId) {
-  await tx.$queryRaw`SELECT "id" FROM "Team" WHERE "id" = ${teamId} FOR UPDATE`;
+  const [team] = await tx.$queryRaw`SELECT "id", "creatorId", "status" FROM "Team" WHERE "id" = ${teamId} FOR UPDATE`;
+  if (!team) throw new AppError(404, 'Team not found');
+  return team;
 }
 
 async function createTeam(req, res, next) {
@@ -309,18 +312,10 @@ async function recommendTeams(req, res, next) {
   }
 }
 
-async function requireRecruitingRole(tx, teamId, roleId) {
-  // Hold the team and role locks through submission so neither can close between the check and insert.
-  const [team] = await tx.$queryRaw`SELECT "status" FROM "Team" WHERE "id" = ${teamId} FOR SHARE`;
-  if (!team) throw new AppError(404, 'Team not found');
-  const [role] = await tx.$queryRaw`
-    SELECT "slotsFilled", "slotsTotal", "recruitmentClosed" FROM "TeamOpenRole"
-    WHERE "id" = ${roleId} AND "teamId" = ${teamId}
-    FOR UPDATE
-  `;
+async function requireRole(tx, teamId, roleId) {
+  const role = await tx.teamOpenRole.findUnique({ where: { id: roleId, teamId } });
   if (!role) throw new AppError(404, 'Role not found on this team');
-  assertTeamRecruiting(team.status);
-  assertRoleRecruiting(role);
+  return role;
 }
 
 async function closeTeamRole(tx, team, roleId) {
@@ -360,18 +355,27 @@ async function applyToRole(req, res, next) {
     const { id: teamId, roleId: teamOpenRoleId } = req.params;
     const userId = req.user.id;
     const application = await prisma.$transaction(async (tx) => {
-      await requireRecruitingRole(tx, teamId, teamOpenRoleId);
-      const declinedInvite = await tx.application.findFirst({
-        where: { teamOpenRoleId, userId, direction: 'INVITATION', status: 'DECLINED' },
-        select: { id: true },
+      // Serialize requests and decisions across every role on the team.
+      const team = await lockTeam(tx, teamId);
+      const role = await requireRole(tx, teamId, teamOpenRoleId);
+      if (team.creatorId === userId) throw new AppError(409, 'You already lead this team');
+      const entries = await tx.application.findMany({
+        where: { teamId, userId },
+        select: inviteStatusFields,
       });
-      if (declinedInvite) throw new AppError(409, 'You already declined an invitation to this role');
+      if (entries.some(({ status }) => status === 'ACCEPTED')) {
+        throw new AppError(409, 'You already belong to this team');
+      }
+      if (entries.some(({ direction }) => direction === 'APPLICATION')) {
+        throw new AppError(409, 'You already applied to this team');
+      }
+      assertTeamRecruiting(team.status);
+      assertRoleRecruiting(role);
 
       return tx.application.create({ data: { teamId, teamOpenRoleId, userId, direction: 'APPLICATION' } });
     });
     res.status(201).json(application);
   } catch (err) {
-    if (err.code === 'P2002') return next(new AppError(409, 'You already applied to this role'));
     next(err);
   }
 }
@@ -399,26 +403,40 @@ async function listTeamApplications(req, res, next) {
 
 async function inviteUser(req, res, next) {
   try {
-    const { userId, teamOpenRoleId } = req.body;
+    const { userId, teamOpenRoleId, confirmPreviouslyDeclined } = req.body;
     if (typeof userId !== 'string' || !userId || typeof teamOpenRoleId !== 'string' || !teamOpenRoleId) {
       throw new AppError(400, 'userId and teamOpenRoleId are required');
     }
 
-    const team = await requireTeamOwner(req.params.id, req.user.id);
+    const { id: teamId } = req.params;
+    await requireTeamOwner(teamId, req.user.id);
     const application = await prisma.$transaction(async (tx) => {
-      await requireRecruitingRole(tx, team.id, teamOpenRoleId);
+      const team = await lockTeam(tx, teamId);
+      const role = await requireRole(tx, team.id, teamOpenRoleId);
+      if (userId === team.creatorId) throw new AppError(409, 'This student already belongs to this team');
+      const status = getInviteStatus(await tx.application.findMany({
+        where: { teamId, userId },
+        select: inviteStatusFields,
+      }), teamOpenRoleId);
+      if (status === 'ALREADY_MEMBER') throw new AppError(409, 'This student already belongs to this team');
+      if (status === 'INVITATION_PENDING') throw new AppError(409, 'This student already has a pending invitation for this role');
+      assertTeamRecruiting(team.status);
+      assertRoleRecruiting(role);
+      if (status === 'PREVIOUSLY_DECLINED' && confirmPreviouslyDeclined !== true) {
+        throw new AppError(409, 'This student’s application was previously declined', status);
+      }
       return tx.application.create({
         data: { teamId: team.id, teamOpenRoleId, userId, direction: 'INVITATION' },
       });
     });
     res.status(201).json(application);
   } catch (err) {
-    if (err.code === 'P2002') return next(new AppError(409, 'This user was already invited to this role'));
     next(err);
   }
 }
 
 module.exports = {
+  lockTeam,
   requireTeamOwner,
   assertTeamRecruiting,
   assertRoleRecruiting,

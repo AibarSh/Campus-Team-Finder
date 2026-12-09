@@ -46,7 +46,8 @@ test.each([
   const two = await newRequest(first, b);
 
   expect((await accept(one, first)).status).toBe(200);
-  expect((await accept(two, first)).status).toBe(200);
+  expect((await accept(two, first)).status).toBe(409);
+  expect((await prisma.application.findUnique({ where: { id: two.id } })).status).toBe('SUPERSEDED');
   expect(await filled()).toBe(1);
 });
 
@@ -59,7 +60,7 @@ test('one student fills one spot when both are accepted at the same time', async
 
     const results = await Promise.all([accept(application, first), accept(invitation, first)]);
 
-    expect(results.map((r) => r.status)).toEqual([200, 200]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(await filled()).toBe(1);
   }
 });
@@ -78,23 +79,27 @@ test('a second student takes the other spot; repeating a decision changes nothin
   expect(await filled()).toBe(2);
 });
 
-test('the same student can accept their other request after the role is full', async () => {
+test('the same student cannot accept their other request after the role is full', async () => {
   const application = await newRequest(first, 'APPLICATION');
   const invitation = await newRequest(first, 'INVITATION');
   await accept(application, first);
   await accept(await newRequest(second, 'APPLICATION'), second);
 
-  expect((await accept(invitation, first)).status).toBe(200);
+  expect((await accept(invitation, first)).status).toBe(409);
   expect(await filled()).toBe(2);
 });
 
-test('a student can fill one spot in each of two roles', async () => {
+test('simultaneous decisions across two roles fill only one spot in the team', async () => {
   const role = await prisma.role.create({ data: { name: 'Backend' } });
   const otherRole = await prisma.teamOpenRole.create({ data: { teamId: team.id, roleId: role.id, slotsTotal: 1 } });
 
-  await accept(await newRequest(first, 'APPLICATION'), first);
-  await accept(await newRequest(first, 'INVITATION', otherRole), first);
+  const application = await newRequest(first, 'APPLICATION');
+  const invitation = await newRequest(first, 'INVITATION', otherRole);
+  const decisions = await Promise.all([accept(application, first), accept(invitation, first)]);
 
-  expect(await filled()).toBe(1);
-  expect(await filled(otherRole)).toBe(1);
+  expect(decisions.map(({ status }) => status).sort()).toEqual([200, 409]);
+  expect(await filled() + await filled(otherRole)).toBe(1);
+  expect(await prisma.application.findMany({
+    where: { teamId: team.id, userId: first.id }, select: { status: true },
+  })).toEqual(expect.arrayContaining([{ status: 'ACCEPTED' }, { status: 'SUPERSEDED' }]));
 });

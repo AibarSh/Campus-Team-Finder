@@ -186,8 +186,8 @@ test('Joined lists only the signed-in member’s accepted roles and groups them 
   });
   await prisma.application.createMany({ data: [
     entry(closed, backendRole.id, 'APPLICATION', 'ACCEPTED'),
-    entry(closed, backendRole.id, 'INVITATION', 'ACCEPTED'),
-    entry(closed, design.id, 'INVITATION', 'ACCEPTED'),
+    entry(closed, backendRole.id, 'INVITATION', 'SUPERSEDED'),
+    entry(closed, design.id, 'INVITATION', 'SUPERSEDED'),
     entry(full, design.id, 'INVITATION', 'ACCEPTED'),
     entry(full, backendRole.id, 'INVITATION', 'ACCEPTED', other.id),
     entry(pending, backendRole.id, 'APPLICATION', 'VIEWED'),
@@ -201,7 +201,7 @@ test('Joined lists only the signed-in member’s accepted roles and groups them 
   expect(joined.status).toBe(200);
   expect(joined.body).toHaveLength(2);
   expect(joined.body.find(({ id }) => id === closed.id).joinedRoles.map(({ role }) => role.name))
-    .toEqual([backendRole.name, design.name]);
+    .toEqual([backendRole.name]);
   expect(joined.body.find(({ id }) => id === full.id).joinedRoles.map(({ role }) => role.name))
     .toEqual([design.name]);
 });

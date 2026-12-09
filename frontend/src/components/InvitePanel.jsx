@@ -2,6 +2,12 @@ import { useEffect, useState } from 'react';
 import { teamManagementApi } from '../services/api';
 import { displayName } from '../lib/names';
 import { hasVacancies } from '../lib/teamAvailability';
+import { useFocusRefresh } from '../lib/useFocusRefresh';
+
+const inviteLabels = {
+  ALREADY_MEMBER: 'Already in team',
+  INVITATION_PENDING: 'Invitation pending',
+};
 
 export default function InvitePanel({ team, onInvited, onAvailabilityChanged }) {
   const [query, setQuery] = useState('');
@@ -9,6 +15,8 @@ export default function InvitePanel({ team, onInvited, onAvailabilityChanged }) 
   const [search, setSearch] = useState(null);
   const [busyUserId, setBusyUserId] = useState(null);
   const [inviteError, setInviteError] = useState('');
+  const [searchVersion, setSearchVersion] = useState(0);
+  const focusVersion = useFocusRefresh();
   const openRoles = team.openRoles.filter((role) => hasVacancies(role, team.status));
   const selectedRole = openRoles.find((role) => role.id === selection.roleId) ?? openRoles[0];
   const teamId = team.id;
@@ -38,7 +46,7 @@ export default function InvitePanel({ team, onInvited, onAvailabilityChanged }) 
       clearTimeout(handle);
       cancelled = true;
     };
-  }, [teamId, roleId, query, page, requirements, onAvailabilityChanged]);
+  }, [teamId, roleId, query, page, requirements, onAvailabilityChanged, focusVersion, searchVersion]);
 
   const feedback = inviteError && <p role="alert" className="text-xs text-red-600">{inviteError}</p>;
   if (!selectedRole) {
@@ -54,14 +62,31 @@ export default function InvitePanel({ team, onInvited, onAvailabilityChanged }) 
 
   const invite = async (u) => {
     const teamOpenRole = selectedRole;
+    const confirmInvite = () => window.confirm(
+      `${displayName(u)}’s application to this team was previously declined. Do you still want to invite this student?`,
+    );
+    const previouslyDeclined = u.inviteStatus === 'PREVIOUSLY_DECLINED';
+    if (previouslyDeclined && !confirmInvite()) return;
     setBusyUserId(u.id);
     setInviteError('');
     try {
-      const invitation = await teamManagementApi.inviteUser(team.id, u.id, teamOpenRole.id);
+      const send = (confirmed) => teamManagementApi.inviteUser(team.id, u.id, teamOpenRole.id, confirmed);
+      const invitation = await send(previouslyDeclined).catch((err) => {
+        if (err.code !== 'PREVIOUSLY_DECLINED' || previouslyDeclined) throw err;
+        return confirmInvite() ? send(true) : null;
+      });
+      if (!invitation) return;
+      setSearch((prev) => prev?.users ? {
+        ...prev,
+        users: prev.users.map((user) => user.id === u.id ? { ...user, inviteStatus: 'INVITATION_PENDING' } : user),
+      } : prev);
       onInvited({ ...invitation, user: u, teamOpenRole });
     } catch (err) {
       setInviteError(err.message);
-      if (err.status === 409) await onAvailabilityChanged();
+      if (err.status === 409) {
+        setSearchVersion((version) => version + 1);
+        await onAvailabilityChanged();
+      }
     } finally {
       setBusyUserId(null);
     }
@@ -143,11 +168,15 @@ export default function InvitePanel({ team, onInvited, onAvailabilityChanged }) 
             <div className="flex max-w-full items-center gap-2 lg:shrink-0">
               <button
                 type="button"
-                disabled={busyUserId !== null}
+                disabled={busyUserId !== null || Boolean(inviteLabels[u.inviteStatus])}
                 onClick={() => invite(u)}
-                className="shrink-0 px-3 py-1.5 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 transition disabled:opacity-50"
+                className={`shrink-0 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+                  inviteLabels[u.inviteStatus]
+                    ? 'bg-slate-100 text-slate-600'
+                    : 'bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50'
+                }`}
               >
-                {busyUserId === u.id ? 'Inviting…' : 'Invite'}
+                {inviteLabels[u.inviteStatus] ?? (busyUserId === u.id ? 'Inviting…' : 'Invite')}
               </button>
             </div>
           </div>

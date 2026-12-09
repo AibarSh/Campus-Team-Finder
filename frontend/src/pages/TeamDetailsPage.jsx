@@ -52,8 +52,16 @@ export default function TeamDetailsPage() {
     } catch (err) {
       setRoleErrors((prev) => ({ ...prev, [openRole.id]: err.message }));
       if (err.status === 409) {
-        const latest = await teamApi.getTeamById(team.id).catch(() => null);
-        if (latest) setTeam(latest);
+        const latest = await Promise.all([
+          teamApi.getTeamById(team.id),
+          teamApi.getMyApplications(),
+          teamApi.getMyApplications('INVITATION'),
+        ]).catch(() => null);
+        if (latest) {
+          setTeam(latest[0]);
+          setMyApplications(latest[1]);
+          setMyInvitations(latest[2]);
+        }
       }
     } finally {
       setBusyRoleId(null);
@@ -70,14 +78,11 @@ export default function TeamDetailsPage() {
   if (!team) return <Spinner />;
 
   const isOwner = team.creatorId === user.id;
-  const entryFor = (openRoleId) => {
-    const matches = [...myApplications, ...myInvitations].filter((a) => a.teamOpenRoleId === openRoleId);
-    return (
-      matches.find((a) => a.status === 'ACCEPTED') ||
-      matches.find((a) => a.status === 'SENT' || a.status === 'VIEWED') ||
-      matches.find((a) => a.status === 'DECLINED')
-    );
-  };
+  const applications = myApplications.filter((entry) => entry.teamId === team.id);
+  const invitations = myInvitations.filter((entry) => entry.teamId === team.id);
+  const membership = [...applications, ...invitations].find((entry) => entry.status === 'ACCEPTED');
+  const joinedRole = team.openRoles.find((role) => role.id === membership?.teamOpenRoleId);
+  const previouslyDeclined = applications.some((entry) => entry.status === 'DECLINED');
 
   const totalSlots = team.openRoles.reduce((n, r) => n + r.slotsTotal, 0);
   const filledSlots = team.openRoles.reduce((n, r) => n + r.slotsFilled, 0);
@@ -182,14 +187,31 @@ export default function TeamDetailsPage() {
             {!isOwner && team.status === 'DRAFT' && (
               <p className="text-sm text-slate-500">This team is not accepting applications yet.</p>
             )}
+            {membership && (
+              <p className="rounded-xl bg-green-50 px-4 py-3 text-sm font-semibold text-green-700">
+                You’ve joined this team{joinedRole ? ` as ${joinedRole.role.name}` : ''}.
+              </p>
+            )}
+            {!membership && previouslyDeclined && (
+              <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-700">
+                Your application to this team was declined.
+              </p>
+            )}
+            {!membership && !previouslyDeclined && applications.length > 0 && (
+              <p className="rounded-xl bg-blue-50 px-4 py-3 text-sm text-blue-700">
+                You’ve already applied to this team.
+              </p>
+            )}
 
             <div className="space-y-3">
               {team.openRoles.map((openRole) => {
-                const entry = entryFor(openRole.id);
-                const status = entry?.status;
-                const isPendingInvitation =
-                  entry?.direction === 'INVITATION' && (status === 'SENT' || status === 'VIEWED');
+                const application = applications.find((entry) => entry.teamOpenRoleId === openRole.id);
+                const isPendingInvitation = !membership && invitations.some((entry) =>
+                  entry.teamOpenRoleId === openRole.id && ['SENT', 'VIEWED'].includes(entry.status),
+                );
                 const availability = roleAvailabilityStatus(openRole, team.status);
+                const canApply = !isOwner && !membership && applications.length === 0
+                  && !isPendingInvitation && !availability && team.status === 'PUBLISHED';
                 const pct = openRole.slotsTotal ? (openRole.slotsFilled / openRole.slotsTotal) * 100 : 0;
 
                 return (
@@ -218,11 +240,11 @@ export default function TeamDetailsPage() {
                       {(availability || !isOwner) && (
                         <div className="flex flex-col items-start gap-1 sm:items-end sm:shrink-0">
                           {availability && <StatusBadge status={availability} />}
-                          {status && <StatusBadge status={status} />}
-                          {!isOwner && !status && !availability && team.status === 'PUBLISHED' && (
+                          {!membership && application && <StatusBadge status={application.status} />}
+                          {canApply && (
                             <button
                               type="button"
-                              disabled={busyRoleId === openRole.id}
+                              disabled={busyRoleId !== null}
                               onClick={() => apply(openRole)}
                               className="px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition-colors disabled:opacity-50"
                             >
@@ -230,8 +252,8 @@ export default function TeamDetailsPage() {
                             </button>
                           )}
                           {isPendingInvitation && (
-                            <Link to="/applications" className="text-xs font-semibold text-blue-600 hover:underline">
-                              Respond in My Applications
+                            <Link to="/applications?tab=invitations" className="text-xs font-semibold text-blue-600 hover:underline">
+                              Respond to invitation
                             </Link>
                           )}
                         </div>

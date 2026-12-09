@@ -5,6 +5,7 @@ import { teamApi, teamManagementApi } from '../services/api';
 import { displayName, initials } from '../lib/names';
 import { roleAvailabilityStatus } from '../lib/teamAvailability';
 import { statusLabel } from '../lib/statusLabel';
+import { useFocusRefresh } from '../lib/useFocusRefresh';
 import Tabs from '../components/Tabs';
 import StatusBadge from '../components/StatusBadge';
 import DecisionButtons from '../components/DecisionButtons';
@@ -65,6 +66,8 @@ export default function ManageTeamPage() {
   const [closing, setClosing] = useState(false);
   const [closingBusy, setClosingBusy] = useState(false);
   const [closingError, setClosingError] = useState('');
+  const [decisionVersion, setDecisionVersion] = useState(0);
+  const focusVersion = useFocusRefresh();
   const items = list?.tab === tab ? list.items : null;
 
   const loadTeam = useCallback(
@@ -73,7 +76,7 @@ export default function ManageTeamPage() {
   );
   useEffect(() => {
     loadTeam();
-  }, [loadTeam]);
+  }, [loadTeam, focusVersion]);
 
   const isOwner = team?.creatorId === user.id;
 
@@ -87,7 +90,7 @@ export default function ManageTeamPage() {
     return () => {
       cancelled = true;
     };
-  }, [id, tab, isOwner, editing]);
+  }, [id, tab, isOwner, editing, focusVersion, decisionVersion]);
 
   const switchTab = (next) => {
     if (next === tab) return;
@@ -134,8 +137,10 @@ export default function ManageTeamPage() {
         ? { ...prev, items: prev.items.map((i) => (i.id === item.id ? { ...i, status: updated.status } : i)) }
         : prev);
       if (status === 'ACCEPTED') loadTeam();
+      setDecisionVersion((version) => version + 1);
     } catch (err) {
       setRowErrors((prev) => ({ ...prev, [item.id]: err.message }));
+      if (err.status === 409) setDecisionVersion((version) => version + 1);
     } finally {
       setBusyId(null);
     }
@@ -302,7 +307,7 @@ export default function ManageTeamPage() {
                     <div className="flex flex-wrap items-center gap-3 lg:shrink-0">
                       <StatusBadge status={item.status} />
                       {tab === 'APPLICATION' && ['SENT', 'VIEWED'].includes(item.status) && (
-                        <DecisionButtons busy={busyId === item.id} onDecide={(status) => respond(item, status)} />
+                        <DecisionButtons busy={busyId !== null} onDecide={(status) => respond(item, status)} />
                       )}
                     </div>
                   </div>
@@ -322,7 +327,7 @@ export default function ManageTeamPage() {
                     team={team}
                     onAvailabilityChanged={refreshInvitations}
                     onInvited={(invitation) => setList((prev) => prev?.tab === 'INVITATION'
-                      ? { ...prev, items: [invitation, ...prev.items] }
+                      ? { ...prev, items: [invitation, ...prev.items.filter((item) => item.id !== invitation.id)] }
                       : prev)}
                   />
                 )}

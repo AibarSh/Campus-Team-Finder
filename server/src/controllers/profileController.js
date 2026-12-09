@@ -51,6 +51,12 @@ function customNameRows(names, userId) {
 function validateField(field, value) {
   if (value === null) return;
   if (typeof value !== 'string') throw new AppError(400, `${field} must be a string`);
+  if (field === 'avatarUrl' && value.startsWith('data:')) {
+    if (value.length > 40_000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+      throw new AppError(400, 'Invalid profile photo');
+    }
+    return;
+  }
   const max = field === 'bio' ? 1000 : 200;
   if (value.length > max) throw new AppError(400, `${field} must be at most ${max} characters`);
   if (ALLOWED_VALUES[field] && !ALLOWED_VALUES[field].includes(value)) {

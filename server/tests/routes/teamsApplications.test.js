@@ -66,6 +66,60 @@ test('a non-creator cannot invite users to the team', async () => {
   expect(res.status).toBe(403);
 });
 
+test('confirms an owner’s prior rejection and preserves declined invitations when inviting again', async () => {
+  const api = request(createApp());
+  const applicantCookie = `session=${signSessionToken(applicant.id)}`;
+  const teamUrl = `/api/teams/${team.id}`;
+  await prisma.application.create({
+    data: {
+      teamId: team.id, teamOpenRoleId: teamOpenRole.id, userId: applicant.id,
+      direction: 'APPLICATION', status: 'DECLINED',
+    },
+  });
+  const invite = (confirmPreviouslyDeclined) => api.post(`${teamUrl}/invite`).set('Cookie', [ownerCookie])
+    .send({ userId: applicant.id, teamOpenRoleId: teamOpenRole.id, confirmPreviouslyDeclined });
+  const candidates = () => api.get(`${teamUrl}/roles/${teamOpenRole.id}/candidates`).query({ page: 1 })
+    .set('Cookie', [ownerCookie]);
+  expect((await candidates()).body.users).toMatchObject([{ id: applicant.id, inviteStatus: 'PREVIOUSLY_DECLINED' }]);
+  expect((await invite(false)).body.code).toBe('PREVIOUSLY_DECLINED');
+  const first = await invite(true);
+  expect(first.status).toBe(201);
+  expect((await invite(true)).status).toBe(409);
+  expect((await candidates()).body.users).toMatchObject([{ id: applicant.id, inviteStatus: 'INVITATION_PENDING' }]);
+
+  const decide = (id, status) => api.patch(`/api/applications/${id}`).set('Cookie', [applicantCookie]).send({ status });
+  expect((await decide(first.body.id, 'DECLINED')).status).toBe(200);
+  const second = await invite(true);
+  expect(second.status).toBe(201);
+  expect(second.body.id).not.toBe(first.body.id);
+  expect((await decide(first.body.id, 'ACCEPTED')).status).toBe(409);
+  expect((await decide(second.body.id, 'ACCEPTED')).status).toBe(200);
+  expect((await candidates()).body.users).toMatchObject([{ id: applicant.id, inviteStatus: 'ALREADY_MEMBER' }]);
+  expect((await invite(true)).body.error).toBe('This student already belongs to this team');
+  expect((await api.post(`${teamUrl}/roles/${teamOpenRole.id}/apply`).set('Cookie', [applicantCookie])).body.error)
+    .toBe('You already belong to this team');
+});
+
+test('accepting one role invitation closes the other and prevents further invitations', async () => {
+  const api = request(createApp());
+  const teamUrl = `/api/teams/${team.id}`;
+  const otherRole = await prisma.teamOpenRole.create({
+    data: { team: { connect: { id: team.id } }, slotsTotal: 1, role: { create: { name: 'Design' } } },
+  });
+  const invite = (role) => api.post(`${teamUrl}/invite`).set('Cookie', [ownerCookie])
+    .send({ userId: applicant.id, teamOpenRoleId: role.id });
+  const [first, second] = await Promise.all([invite(teamOpenRole), invite(otherRole)]);
+  expect([first.status, second.status]).toEqual([201, 201]);
+
+  const accepted = await api.patch(`/api/applications/${second.body.id}`)
+    .set('Cookie', [`session=${signSessionToken(applicant.id)}`]).send({ status: 'ACCEPTED' });
+  expect(accepted.status).toBe(200);
+  expect((await prisma.application.findUnique({ where: { id: first.body.id } })).status).toBe('SUPERSEDED');
+  expect((await invite(teamOpenRole)).body.error).toBe('This student already belongs to this team');
+  const { _sum } = await prisma.teamOpenRole.aggregate({ where: { teamId: team.id }, _sum: { slotsFilled: true } });
+  expect(_sum.slotsFilled).toBe(1);
+});
+
 test('role and team closure block new recruiting and preserve existing decisions', async () => {
   const api = request(createApp());
   const teamUrl = `/api/teams/${team.id}`;

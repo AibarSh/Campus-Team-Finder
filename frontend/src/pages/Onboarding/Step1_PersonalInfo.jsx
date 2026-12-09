@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { initials } from '../../lib/names';
-import { PHOTO_TYPES, PHOTO_MAX_BYTES, PHOTO_MAX_MB } from '../../lib/profilePhoto';
+import { makeProfilePhoto, PHOTO_TYPES, PHOTO_MAX_BYTES, PHOTO_MAX_MB } from '../../lib/profilePhoto';
 
 const baseInput =
   'w-full h-10 px-4 rounded-xl border text-slate-900 text-sm placeholder-slate-400 outline-none transition-all';
@@ -16,12 +16,12 @@ function FieldError({ children }) {
   );
 }
 
-export default function Step1_PersonalInfo({ data = {}, update, errors = {} }) {
+export default function Step1_PersonalInfo({ data = {}, update, errors = {}, onPhotoProcessing }) {
   const [firstName, setFirstName] = useState(data.firstName || '');
   const [lastName, setLastName] = useState(data.lastName || '');
   const [bio, setBio] = useState(data.bio || '');
-  // data.photoUrl is the already-saved photo (edit mode, once the backend returns one)
-  const [photoPreview, setPhotoPreview] = useState(data.photoPreview || data.photoUrl || '');
+  const photoPreview = data.avatarUrl;
+  const [photoProcessing, setPhotoProcessing] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const fileRef = useRef(null);
 
@@ -41,7 +41,7 @@ export default function Step1_PersonalInfo({ data = {}, update, errors = {} }) {
     update?.({ bio: val });
   };
 
-  const handlePhotoChange = (e) => {
+  const handlePhotoChange = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = ''; // allow picking the same file again
     if (!file) return;
@@ -55,20 +55,23 @@ export default function Step1_PersonalInfo({ data = {}, update, errors = {} }) {
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      setPhotoError('');
-      setPhotoPreview(reader.result);
-      update?.({ photoFile: file, photoPreview: reader.result, photoRemoved: false });
-    };
-    reader.onerror = () => setPhotoError('Could not read that image. Try another one.');
-    reader.readAsDataURL(file);
+    setPhotoError('');
+    setPhotoProcessing(true);
+    onPhotoProcessing?.(true);
+    try {
+      const avatarUrl = await makeProfilePhoto(file);
+      update?.({ avatarUrl });
+    } catch {
+      setPhotoError('Could not read that image. Try another one.');
+    } finally {
+      setPhotoProcessing(false);
+      onPhotoProcessing?.(false);
+    }
   };
 
   const removePhoto = () => {
     setPhotoError('');
-    setPhotoPreview('');
-    update?.({ photoFile: null, photoPreview: '', photoRemoved: true });
+    update?.({ avatarUrl: null });
   };
 
   return (
@@ -91,14 +94,16 @@ export default function Step1_PersonalInfo({ data = {}, update, errors = {} }) {
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
+              disabled={photoProcessing}
               className="px-4 py-2 border border-slate-200 bg-white text-slate-700 text-sm font-medium rounded-xl hover:bg-slate-50 transition-colors"
             >
-              {photoPreview ? 'Change photo' : 'Upload photo'}
+              {photoProcessing ? 'Loading photo…' : photoPreview ? 'Change photo' : 'Upload photo'}
             </button>
             {photoPreview && (
               <button
                 type="button"
                 onClick={removePhoto}
+                disabled={photoProcessing}
                 className="px-3 py-2 text-slate-500 text-sm font-medium rounded-xl hover:text-red-500 hover:bg-slate-50 transition-colors"
               >
                 Remove

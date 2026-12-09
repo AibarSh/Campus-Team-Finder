@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useFocusRefresh } from '../lib/useFocusRefresh';
 import { teamApi, teamManagementApi } from '../services/api';
 import Tabs from '../components/Tabs';
 import StatusBadge from '../components/StatusBadge';
@@ -14,26 +15,35 @@ const TABS = [
 ];
 
 export default function MyApplicationsPage() {
-  const [tab, setTab] = useState('APPLICATION');
-  const [items, setItems] = useState(null);
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'invitations' ? 'INVITATION' : 'APPLICATION';
+  const [result, setResult] = useState(null);
+  const items = result?.tab === tab ? result.items : null;
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState(null);
   const [rowErrors, setRowErrors] = useState({});
+  const [decisionVersion, setDecisionVersion] = useState(0);
+  const focusVersion = useFocusRefresh();
 
   useEffect(() => {
     let cancelled = false;
     teamApi
       .getMyApplications(tab)
-      .then((data) => !cancelled && setItems(data))
+      .then((data) => {
+        if (!cancelled) {
+          setResult({ tab, items: data });
+          setError('');
+        }
+      })
       .catch((err) => !cancelled && setError(err.message));
     return () => {
       cancelled = true;
     };
-  }, [tab]);
+  }, [tab, focusVersion, decisionVersion]);
 
   const switchTab = (next) => {
-    setTab(next);
-    setItems(null);
+    if (next === tab) return;
+    setParams(next === 'INVITATION' ? { tab: 'invitations' } : {});
     setError('');
   };
 
@@ -42,9 +52,14 @@ export default function MyApplicationsPage() {
     setRowErrors((prev) => ({ ...prev, [item.id]: '' }));
     try {
       const updated = await teamManagementApi.respondToApplication(item.id, status);
-      setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, status: updated.status } : i)));
+      setResult((prev) => prev?.tab === 'INVITATION' ? {
+        ...prev,
+        items: prev.items.map((i) => (i.id === item.id ? { ...i, status: updated.status } : i)),
+      } : prev);
+      setDecisionVersion((version) => version + 1);
     } catch (err) {
       setRowErrors((prev) => ({ ...prev, [item.id]: err.message }));
+      if (err.status === 409) setDecisionVersion((version) => version + 1);
     } finally {
       setBusyId(null);
     }
@@ -102,9 +117,9 @@ export default function MyApplicationsPage() {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 lg:shrink-0">
-                  <StatusBadge status={item.status} />
+                  <StatusBadge status={item.status === 'ACCEPTED' ? 'JOINED' : item.status} />
                   {tab === 'INVITATION' && ['SENT', 'VIEWED'].includes(item.status) && (
-                    <DecisionButtons busy={busyId === item.id} onDecide={(status) => respond(item, status)} />
+                    <DecisionButtons busy={busyId !== null} onDecide={(status) => respond(item, status)} />
                   )}
                 </div>
               </div>

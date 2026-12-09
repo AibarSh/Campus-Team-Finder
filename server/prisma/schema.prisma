@@ -29,6 +29,7 @@ enum ApplicationStatus {
   VIEWED
   ACCEPTED
   DECLINED
+  SUPERSEDED
 }
 
 model User {
@@ -200,5 +201,6 @@ model Application {
   teamOpenRole TeamOpenRole @relation(fields: [teamOpenRoleId], references: [id], onDelete: Cascade)
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([teamOpenRoleId, userId, direction])
+  @@index([teamId, userId])
+  @@index([teamOpenRoleId])
 }

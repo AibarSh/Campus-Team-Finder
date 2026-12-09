@@ -4,6 +4,7 @@ const STYLES = {
   SENT: 'bg-gray-100 text-gray-600',
   VIEWED: 'bg-amber-50 text-amber-700',
   ACCEPTED: 'bg-green-50 text-green-700',
+  JOINED: 'bg-green-50 text-green-700',
   DECLINED: 'bg-red-50 text-red-600',
   DRAFT: 'bg-gray-100 text-gray-600',
   PUBLISHED: 'bg-blue-50 text-blue-600',

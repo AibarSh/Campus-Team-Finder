@@ -23,6 +23,7 @@ async function apiFetch(endpoint, options = {}) {
     const errorData = await response.json().catch(() => ({}));
     const error = new Error(errorData.error || errorData.message || `Request failed with status ${response.status}`);
     error.status = response.status;
+    error.code = errorData.code;
     throw error;
   }
 
@@ -183,10 +184,10 @@ export const teamManagementApi = {
   getTeamApplications: (teamId, direction) =>
     apiFetch(`/api/teams/${teamId}/applications${direction === 'INVITATION' ? '?direction=INVITATION' : ''}`),
 
-  inviteUser: (teamId, userId, teamOpenRoleId) =>
+  inviteUser: (teamId, userId, teamOpenRoleId, confirmPreviouslyDeclined) =>
     apiFetch(`/api/teams/${teamId}/invite`, {
       method: 'POST',
-      body: JSON.stringify({ userId, teamOpenRoleId }),
+      body: JSON.stringify({ userId, teamOpenRoleId, confirmPreviouslyDeclined }),
     }),
 
   respondToApplication: (applicationId, status) =>

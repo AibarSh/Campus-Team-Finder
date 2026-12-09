@@ -34,9 +34,7 @@ export default function OnboardingWizard() {
     firstName: '',
     lastName: '',
     bio: '',
-    photoFile: null,
-    photoPreview: '',
-    photoRemoved: false,
+    avatarUrl: null,
     faculty: '',
     studyYear: '',
     skills: [],
@@ -49,6 +47,7 @@ export default function OnboardingWizard() {
   });
   const [attempted, setAttempted] = useState(false); // person pressed Continue on this step
   const [submitting, setSubmitting] = useState(false);
+  const [photoProcessing, setPhotoProcessing] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
   const redirectTimer = useRef(null);
@@ -113,7 +112,9 @@ export default function OnboardingWizard() {
   const renderStepContent = () => {
     switch (step) {
       case 0:
-        return <Step1_PersonalInfo data={formData} update={updateFormData} errors={errors} />;
+        return (
+          <Step1_PersonalInfo data={formData} update={updateFormData} errors={errors} onPhotoProcessing={setPhotoProcessing} />
+        );
       case 1:
         return <Step2_AcademicInfo data={formData} update={updateFormData} errors={errors} />;
       case 2:
@@ -228,7 +229,7 @@ export default function OnboardingWizard() {
           <button
             type="button"
             onClick={handleBack}
-            disabled={submitting}
+            disabled={submitting || photoProcessing}
             className="px-6 py-2.5 border border-slate-200 text-slate-600 text-sm font-medium rounded-xl hover:bg-slate-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -255,6 +256,7 @@ export default function OnboardingWizard() {
             <button
               type="button"
               onClick={handleNext}
+              disabled={photoProcessing}
               className="px-6 py-2.5 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition-colors shadow-sm shadow-blue-200 flex items-center gap-2 disabled:opacity-50"
             >
               Continue

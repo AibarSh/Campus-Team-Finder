@@ -51,15 +51,29 @@ test('rejects a duplicate application to the same role', async () => {
   expect(res.status).toBe(409);
 });
 
-test('rejects an application after the student declined their invitation to the same vacant role', async () => {
+test('allows a first application after the student declined an invitation to the same vacant role', async () => {
   await prisma.application.create({
     data: { teamId: team.id, teamOpenRoleId: teamOpenRole.id, userId: applicant.id, direction: 'INVITATION', status: 'DECLINED' },
   });
   const res = await request(createApp())
     .post(`/api/teams/${team.id}/roles/${teamOpenRole.id}/apply`).set('Cookie', [applicantCookie]);
-  expect(res.status).toBe(409);
-  expect(res.body.error).toBe('You already declined an invitation to this role');
-  expect(await prisma.application.count({ where: { direction: 'APPLICATION' } })).toBe(0);
+  expect(res.status).toBe(201);
+  expect(res.body.direction).toBe('APPLICATION');
+});
+
+test('blocks competing applications and reapplying after rejection across roles', async () => {
+  const otherRole = await prisma.teamOpenRole.create({
+    data: { team: { connect: { id: team.id } }, slotsTotal: 1, role: { create: { name: 'Design' } } },
+  });
+  const apply = (role) => request(createApp())
+    .post(`/api/teams/${team.id}/roles/${role.id}/apply`).set('Cookie', [applicantCookie]);
+  const results = await Promise.all([apply(teamOpenRole), apply(otherRole)]);
+  expect(results.map(({ status }) => status).sort()).toEqual([201, 409]);
+  const sent = results.find(({ status }) => status === 201).body;
+  await prisma.application.update({ where: { id: sent.id }, data: { status: 'DECLINED' } });
+  expect((await apply(otherRole)).status).toBe(409);
+  expect((await apply(teamOpenRole)).status).toBe(409);
+  expect(await prisma.application.count({ where: { teamId: team.id, userId: applicant.id } })).toBe(1);
 });
 
 test('404s when the role does not belong to the team', async () => {
